@@ -15,23 +15,34 @@ async function verifyToken(req, res, next) {
     }
 
     const token = authHeader.split(' ')[1];
-
+    let decoded;
     try {
-        const decoded = jwt.verify(token, process.env.JWT_SECRET, { algorithms: ['HS256'] });
-        req.headers['x-user-id'] = decoded.id;
-        req.headers['x-internal-secret'] = process.env.INTERNAL_SECRET;
-        req.headers['x-token-jti'] = decoded.jti;
-        req.headers['x-token-exp'] = decoded.exp;
+        decoded = jwt.verify(token, process.env.JWT_SECRET, { algorithms: ['HS256'] });
 
-        const blacklisted = await redis.get(`blacklist:${decoded.jti}`);
-        if (blacklisted) {
-            return res.status(401).json({ error: 'Invalid or expired session' });
-        }
-        next();
-    } catch (error) {
-        req.log.error(error);
+    } catch (err) {
+        req.log.warn({ reason: err.name }, 'token rejected');
         return res.status(401).json({ error: 'Invalid or expired token' });
     }
+    let blacklisted;
+    try {
+        blacklisted = await redis.get(`blacklist:${decoded.jti}`);
+
+    } catch (err) {
+        req.log.error({ err }, 'redis unavailable during during token check');
+        return res.status(503).json({ error: 'Authentication temporarily unavailable' });
+    }
+    if (blacklisted) {
+        return res.status(401).json({ error: 'Invalid or expired session' });
+    }
+
+    req.headers['x-user-id'] = decoded.id;
+    req.headers['x-internal-secret'] = process.env.INTERNAL_SECRET;
+    req.headers['x-token-jti'] = decoded.jti;
+    req.headers['x-token-exp'] = decoded.exp;
+
+
+    next();
+
 
 
 }

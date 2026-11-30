@@ -11,6 +11,7 @@ const pinoHttp = require('pino-http');
 function createApp({ rateLimitMax = 500 } = {}) {
 
     const app = express();
+    app.set('trust proxy', 1);
 
 
     app.use(cors({
@@ -38,7 +39,11 @@ function createApp({ rateLimitMax = 500 } = {}) {
     }))
 
 
-    app.get('/health', (req, res) => res.json({ status: 'Gateway is running' }));
+    app.get('/health', (req, res) => {
+        req.log.info({ ip: req.ip, xff: req.headers['x-forwarded-for'] }, 'ip check');
+        res.json({ status: 'Gateway is running' })
+    });
+
     function injectInternalSecret(req, res, next) {
         req.headers['x-internal-secret'] = process.env.INTERNAL_SECRET;
         next();

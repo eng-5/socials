@@ -23,7 +23,8 @@ function mockReqResNext(headers = {}) {
         headers,
         log: {
             error: jest.fn(), // Mock logger so req.log.error() doesn't crash the test
-            info: jest.fn()
+            info: jest.fn(),
+            warn: jest.fn()
         }
     };
     const res = {
@@ -100,14 +101,39 @@ test('rejects with 401 when the token has been revoked (blacklisted)', async () 
     expect(res.body.error).toMatch(/invalid or expired session/i);
 });
 
-test('fails closed with 401 when Redis is unreachable', async () => {
+test('returns 503 (not 401) when Redis is unreachable, and still blocks the request', async () => {
     redis.get.mockRejectedValueOnce(new Error('Redis is down'));
     const { req, res, next } = mockReqResNext({ authorization: `Bearer ${signValidToken('jti-123')}` });
 
     await verifyToken(req, res, next);
 
     expect(next).not.toHaveBeenCalled();
+    expect(res.statusCode).toBe(503);
+    expect(res.body.error).toMatch(/temporarily unavailable/i);
+    expect(req.log.error).toHaveBeenCalledTimes(1);
+    expect(req.headers['x-user-id']).toBeUndefined();
+});
+
+test('logs a bad token as a warning (not an error) and never logs the token', async () => {
+    const { req, res, next } = mockReqResNext({ authorization: `Bearer garbage` });
+
+    await verifyToken(req, res, next);
+
     expect(res.statusCode).toBe(401);
+    expect(req.log.warn).toHaveBeenCalledTimes(1);
+    expect(req.log.error).not.toHaveBeenCalled();
+    expect(JSON.stringify(req.log.warn.mock.calls)).not.toContain('garbage');
+});
+
+test('sets no identity headers for a revoked token', async () => {
+    redis.get.mockResolvedValueOnce('1');
+    const { req, res, next } = mockReqResNext({ authorization: `Bearer ${signValidToken('revoked-jti')}` });
+
+    await verifyToken(req, res, next);
+
+    expect(res.statusCode).toBe(401);
+    expect(req.headers['x-user-id']).toBeUndefined();
+    expect(req.headers['x-internal-secret']).toBeUndefined();
 });
 
 test('strips client-supplied identity headers before checking the token', async () => {
